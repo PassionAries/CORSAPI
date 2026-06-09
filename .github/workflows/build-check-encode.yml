@@ -12,23 +12,31 @@ on:
         description: '搜索关键字'
         default: 你好
 
+# 全局环境配置：强制消除 Node.js 20 弃用警告
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
 jobs:
   build-check-encode:
     runs-on: ubuntu-latest
 
     permissions:
-      contents: write  # 允许推送
+      contents: write  # 允许向仓库推送代码
+      pages: write     # 允许操作 GitHub Pages
+      id-token: write  # Actions 认证所需权限
 
     steps:
       # 1️⃣ 检出仓库
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 完整拉取历史，防止 reset 冲突
 
-      # 2️⃣ 安装系统依赖 & Node.js
+      # 2️⃣ 安装系统依赖 & Node.js 24 (升级版本防过期)
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y jq curl
-          curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+          curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
           sudo apt-get install -y nodejs
           npm install bs58 axios
 
@@ -77,7 +85,8 @@ jobs:
             if (!fs.existsSync(file.input)) return;
             const data = fs.readFileSync(file.input);
             const encoded = bs58.encode(Buffer.from(data));
-            fs.writeFileSync(file.output, encoded);
+            const File_output = file.output;
+            fs.writeFileSync(File_output, encoded);
           });
           EOF
 
@@ -94,30 +103,35 @@ jobs:
       - name: Update report
         run: node update_readme.js
 
-      # 8️⃣ 提交并推送所有生成文件（优化版）
-      - name: Commit and push all generated files
+      # 8️⃣ 提交并推送所有生成数据文件回 main 分支
+      - name: Commit and push data files
         run: |
-          # 配置 Git
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           
-          # 拉取远程 main 分支，避免冲突
-          git fetch origin main
-          git reset --soft origin/main
+          # 仅添加数据和文本配置文件，避免 reset 引发致命冲突
+          git add jingjian.json jin18.json LunaTV-config.txt jingjian.txt jin18.txt README.md
+          
+          if git diff --staged --quiet; then
+            echo "⚠️ 没有数据文件变化，跳过本次推送"
+          else
+            git commit -m "自动更新 JSON 和 Base58 密文 ($(date -d '+8 hour' +'%Y-%m-%d %H:%M:%S CST'))"
+            git push origin HEAD:main
+          fi
 
-          # 添加所有生成文件
-          git add jingjian.json jin18.json LunaTV-config.txt jingjian.txt jin18.txt report.md README.md
+      # 9️⃣ 真正部署状态报告到 GitHub Pages (核心修复步骤)
+      - name: Deploy Status Webpage to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # 假设你的检测报告叫 report.md 或者是动态生成的 index.html
+          # 如果没有独立网页，这里直接发布当前项目根目录下的所有可视化报告
+          publish_dir: ./ 
+          keep_files: true
 
-          # 提交更新，如果没有变化则输出提示
-          git commit -m "自动更新 JSON、Base58 和 API 报告 ($(date -d '+8 hour' +'%Y-%m-%d %H:%M:%S CST'))" || echo "⚠️ 没有文件变化可提交"
-
-          # 推送到远程 main
-          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:main
-
+      # 🔟 清理历史旧记录，保持仓库整洁
       - name: Delete workflow runs
-      # 删除工作流记录/只保留1天记录
         uses: Mattraks/delete-workflow-runs@main
         with:
           retain_days: 0
           keep_minimum_runs: 5
-
