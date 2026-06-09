@@ -40,33 +40,33 @@ jobs:
           sudo apt-get install -y nodejs
           npm install bs58 axios
 
-      # 3️⃣ JSON 处理：生成 jingjian.json
+# 3️⃣ JSON 处理：生成 jingjian.json
       - name: Generate jingjian.json (strip _comment)
         run: |
+          if [ ! -f "LunaTV-config.json" ]; then
+            echo "❌ 错误：在仓库根目录下找不到 LunaTV-config.json 文件！"
+            exit 1
+          fi
           jq '{
             cache_time: .cache_time,
-            api_site: (
-              .api_site
-              | with_entries(select(.value._comment | not))
-            )
-          }' LunaTV-config.json > jingjian.json
+            api_site: ( .api_site // {} | with_entries(select(.value._comment == null or .value._comment == false)) )
+          }' LunaTV-config.json > jingjian.json || { echo "❌ jq 解析原文件失败"; exit 1; }
 
       - name: Validate jingjian.json
-        run: jq empty jingjian.json
+        run: |
+          jq empty jingjian.json || { echo "❌ 生成的 jingjian.json 格式非法！"; exit 1; }
 
-      # 4️⃣ JSON 处理：生成 jin18.json（去掉 adult）
+      # 4️⃣ JSON 处理：生成 jin18.json
       - name: Generate jin18.json (strip adult resources)
         run: |
           jq '{
             cache_time: .cache_time,
-            api_site: (
-              .api_site
-              | with_entries(select(.value.name | startswith("🔞") | not))
-            )
-          }' jingjian.json > jin18.json
+            api_site: ( .api_site // {} | with_entries(select(.value.name | type == "string" and (startswith("🔞") | not))) )
+          }' jingjian.json > jin18.json || { echo "❌ jq 过滤成人源失败"; exit 1; }
 
       - name: Validate jin18.json
-        run: jq empty jin18.json
+        run: |
+          jq empty jin18.json || { echo "❌ 生成的 jin18.json 格式非法！"; exit 1; }
 
       # 5️⃣ Base58 编码
       - name: Encode JSON to Base58
